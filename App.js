@@ -1,7 +1,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  ActivityIndicator, Alert, Image, Platform, Pressable, ScrollView,
+  ActivityIndicator, Alert, Image, Modal, Platform, Pressable, ScrollView,
   StyleSheet, Text, TextInput, View
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
@@ -18,7 +18,13 @@ const WINE = '#781d26';
 const DARK = '#242326';
 const MUTED = '#77747a';
 const money = n => Number(n || 0).toLocaleString('es-MX', { style: 'currency', currency: 'MXN' });
-const dateToday = () => new Date().toISOString().slice(0, 10);
+const dateToday = () => {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};
 const newItem = () => ({ id: `${Date.now()}-${Math.random()}`, cantidad: '1', descripcion: '', precio: '0' });
 
 const emptyQuote = numero => ({
@@ -398,6 +404,232 @@ function Field({ label, value, onChange, placeholder, multiline = false, keyboar
     </View>
   );
 }
+
+
+
+function DatePickerField({ label, value, onChange }) {
+  const [open, setOpen] = useState(false);
+
+  const parseDate = (date) => {
+    if (!date) return new Date();
+    const [year, month, day] = date.split('-').map(Number);
+    return new Date(year, month - 1, day);
+  };
+
+  const [visibleMonth, setVisibleMonth] = useState(() => {
+    const d = parseDate(value);
+    return new Date(d.getFullYear(), d.getMonth(), 1);
+  });
+
+  const selectedDate = parseDate(value);
+
+  const monthNames = [
+    'Enero', 'Febrero', 'Marzo', 'Abril',
+    'Mayo', 'Junio', 'Julio', 'Agosto',
+    'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'
+  ];
+
+  const weekDays = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
+
+  const year = visibleMonth.getFullYear();
+  const month = visibleMonth.getMonth();
+
+  const firstDay = (new Date(year, month, 1).getDay() + 6) % 7;
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+
+  const calendarDays = [
+    ...Array(firstDay).fill(null),
+    ...Array.from({ length: daysInMonth }, (_, i) => i + 1)
+  ];
+
+  while (calendarDays.length % 7 !== 0) {
+    calendarDays.push(null);
+  }
+
+  const formatDate = (date) => {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  };
+
+  const displayDate = value
+    ? selectedDate.toLocaleDateString('es-MX', {
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric'
+    })
+    : 'Seleccionar fecha';
+
+  function changeMonth(offset) {
+    setVisibleMonth(new Date(year, month + offset, 1));
+  }
+
+  function selectDay(day) {
+    const selected = new Date(year, month, day);
+    onChange(formatDate(selected));
+    setOpen(false);
+  }
+
+  function selectToday() {
+    const today = new Date();
+    onChange(formatDate(today));
+    setVisibleMonth(new Date(today.getFullYear(), today.getMonth(), 1));
+    setOpen(false);
+  }
+
+  return (
+    <View style={styles.datePickerField}>
+      <Text style={styles.label}>{label}</Text>
+
+      <Pressable
+        onPress={() => setOpen(!open)}
+        style={[
+          styles.datePickerTrigger,
+          open && styles.datePickerTriggerActive
+        ]}
+      >
+        <View style={styles.datePickerIcon}>
+          <Text style={styles.datePickerIconText}>▦</Text>
+        </View>
+
+        <View style={{ flex: 1 }}>
+          <Text style={[
+            styles.datePickerValue,
+            !value && { color: '#aaa6aa' }
+          ]}>
+            {displayDate}
+          </Text>
+          <Text style={styles.datePickerHint}>
+            {value || 'Pulsa para elegir una fecha'}
+          </Text>
+        </View>
+
+        <Text style={styles.datePickerChevron}>
+          {open ? '⌃' : '⌄'}
+        </Text>
+      </Pressable>
+
+
+
+      {open && (
+        <Modal
+          transparent
+          visible={open}
+          animationType="fade"
+          statusBarTranslucent
+          onRequestClose={() => setOpen(false)}
+        >
+          <Pressable
+            style={styles.calendarOverlay}
+            onPress={() => setOpen(false)}
+          >
+            <Pressable
+              style={styles.calendarModal}
+              onPress={(event) => event.stopPropagation()}
+            >
+              <View style={styles.calendarHeader}>
+                <Pressable
+                  onPress={() => changeMonth(-1)}
+                  style={styles.calendarArrow}
+                >
+                  <Text style={styles.calendarArrowText}>‹</Text>
+                </Pressable>
+
+                <View style={{ alignItems: 'center' }}>
+                  <Text style={styles.calendarMonth}>
+                    {monthNames[month]}
+                  </Text>
+                  <Text style={styles.calendarYear}>{year}</Text>
+                </View>
+
+                <Pressable
+                  onPress={() => changeMonth(1)}
+                  style={styles.calendarArrow}
+                >
+                  <Text style={styles.calendarArrowText}>›</Text>
+                </Pressable>
+              </View>
+
+              <View style={styles.calendarGrid}>
+                {weekDays.map((day, index) => (
+                  <View key={`weekday-${index}`} style={styles.calendarCell}>
+                    <Text style={styles.calendarWeekDay}>{day}</Text>
+                  </View>
+                ))}
+
+                {calendarDays.map((day, index) => {
+                  if (!day) {
+                    return (
+                      <View key={`empty-${index}`} style={styles.calendarCell} />
+                    );
+                  }
+
+                  const isSelected =
+                    selectedDate.getFullYear() === year &&
+                    selectedDate.getMonth() === month &&
+                    selectedDate.getDate() === day;
+
+                  const today = new Date();
+                  const isToday =
+                    today.getFullYear() === year &&
+                    today.getMonth() === month &&
+                    today.getDate() === day;
+
+                  return (
+                    <Pressable
+                      key={`day-${day}`}
+                      onPress={() => selectDay(day)}
+                      style={[
+                        styles.calendarCell,
+                        styles.calendarDay,
+                        isSelected && styles.calendarDaySelected,
+                        isToday && !isSelected && styles.calendarDayToday
+                      ]}
+                    >
+                      <Text style={[
+                        styles.calendarDayText,
+                        isSelected && styles.calendarDayTextSelected,
+                        isToday && !isSelected && styles.calendarDayTextToday
+                      ]}>
+                        {day}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              <View style={styles.calendarFooter}>
+                <Pressable
+                  onPress={() => {
+                    onChange('');
+                    setOpen(false);
+                  }}
+                >
+                  <Text style={styles.calendarClear}>Limpiar</Text>
+                </Pressable>
+
+                <Pressable
+                  onPress={selectToday}
+                  style={styles.calendarTodayButton}
+                >
+                  <Text style={styles.calendarTodayText}>Hoy</Text>
+                </Pressable>
+              </View>
+            </Pressable>
+          </Pressable>
+        </Modal>
+      )}
+
+
+
+
+
+    </View>
+  );
+}
+
+
 
 function Button({ title, onPress, kind = 'primary', small = false, disabled = false }) {
   return (
@@ -796,11 +1028,10 @@ export default function App() {
                   onChange={v => update('numero', v)}
                 />
 
-                <Field
+                <DatePickerField
                   label="Fecha de expedición"
                   value={quote.fecha}
                   onChange={v => update('fecha', v)}
-                  placeholder="AAAA-MM-DD"
                 />
 
                 <Field
@@ -1338,5 +1569,202 @@ const styles = StyleSheet.create({
     maxWidth: 500,
     borderWidth: 1,
     borderColor: '#ebe8e6'
-  }
+  },
+
+
+  datePickerField: {
+    flex: 1,
+    minWidth: 160,
+    marginBottom: 12,
+    position: 'relative',
+    zIndex: 20
+  },
+
+  datePickerTrigger: {
+    minHeight: 58,
+    borderWidth: 1,
+    borderColor: '#dedad8',
+    borderRadius: 10,
+    backgroundColor: '#fff',
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10
+  },
+
+  datePickerTriggerActive: {
+    borderColor: WINE,
+    backgroundColor: '#fffdfd'
+  },
+
+  datePickerIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 9,
+    backgroundColor: '#f8eeee',
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+
+  datePickerIconText: {
+    color: WINE,
+    fontSize: 22,
+    fontWeight: '800'
+  },
+
+  datePickerValue: {
+    color: DARK,
+    fontSize: 13,
+    fontWeight: '700'
+  },
+
+  datePickerHint: {
+    color: MUTED,
+    fontSize: 10,
+    marginTop: 3
+  },
+
+  datePickerChevron: {
+    color: WINE,
+    fontSize: 21,
+    fontWeight: '700',
+    paddingHorizontal: 5
+  },
+
+
+
+  calendarHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 15
+  },
+
+  calendarMonth: {
+    color: DARK,
+    fontSize: 17,
+    fontWeight: '800'
+  },
+
+  calendarYear: {
+    color: MUTED,
+    fontSize: 11,
+    marginTop: 2
+  },
+
+  calendarArrow: {
+    width: 34,
+    height: 34,
+    borderRadius: 9,
+    backgroundColor: '#f8eeee',
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+
+  calendarArrowText: {
+    color: WINE,
+    fontSize: 25,
+    lineHeight: 29
+  },
+
+  calendarGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap'
+  },
+
+  calendarCell: {
+    width: '14.2857%',
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+
+  calendarWeekDay: {
+    color: MUTED,
+    fontSize: 11,
+    fontWeight: '800'
+  },
+
+  calendarDay: {
+    borderRadius: 10
+  },
+
+  calendarDaySelected: {
+    backgroundColor: WINE
+  },
+
+  calendarDayToday: {
+    backgroundColor: '#f8eeee',
+    borderWidth: 1,
+    borderColor: '#e8c9cc'
+  },
+
+  calendarDayText: {
+    color: DARK,
+    fontSize: 12,
+    fontWeight: '600'
+  },
+
+  calendarDayTextSelected: {
+    color: '#fff',
+    fontWeight: '800'
+  },
+
+  calendarDayTextToday: {
+    color: WINE,
+    fontWeight: '800'
+  },
+
+  calendarFooter: {
+    borderTopWidth: 1,
+    borderTopColor: '#eee8e6',
+    marginTop: 12,
+    paddingTop: 12,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center'
+  },
+
+  calendarClear: {
+    color: MUTED,
+    fontSize: 12,
+    fontWeight: '600'
+  },
+
+  calendarTodayButton: {
+    backgroundColor: WINE,
+    paddingHorizontal: 17,
+    paddingVertical: 8,
+    borderRadius: 8
+  },
+
+  calendarTodayText: {
+    color: '#fff',
+    fontSize: 12,
+    fontWeight: '700'
+  },
+
+  calendarOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(25, 20, 22, 0.28)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20
+  },
+
+  calendarModal: {
+    width: 310,
+    maxWidth: '100%',
+    backgroundColor: '#fff',
+    borderRadius: 18,
+    padding: 18,
+    borderWidth: 1,
+    borderColor: '#e9dddd',
+    elevation: 20,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.18,
+    shadowRadius: 24
+  },
 });

@@ -280,6 +280,7 @@ async function generatePDF(q, subtotal) {
     }
   });
 
+
   // El pie de página se dibuja solamente en la última página.
   function drawFooter() {
     rect(14, 239, 188, 13, 1.5);
@@ -310,9 +311,49 @@ async function generatePDF(q, subtotal) {
     txt('TOTAL', 146, 272, 10, 'bold');
     txt(money(subtotal), 169, 272, 9, 'bold');
 
-    line(69, 278, 130, 278, 0.5);
-    txt('RECIBÍ DE CONFORMIDAD', 86, 282, 6.5, 'bold');
+    // Firma.
+    line(69, 274, 130, 274, 0.5);
+    txt('RECIBÍ DE CONFORMIDAD', 86, 278, 6.5, 'bold');
   }
+
+  drawFooter();
+
+  // Numeración de páginas.
+  const totalPages = doc.getNumberOfPages();
+
+  for (let page = 1; page <= totalPages; page++) {
+    doc.setPage(page);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7);
+    doc.setTextColor(120, 29, 38);
+
+    doc.text(
+      `Página ${page} de ${totalPages}`,
+      201,
+      276.5,
+      { align: 'right' }
+    );
+  }
+
+  // Marca de agua en todas las páginas.
+  if (q.pagado) {
+    for (let page = 1; page <= totalPages; page++) {
+      doc.setPage(page);
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(48);
+      doc.setTextColor(220, 130, 130);
+
+      doc.text('PAGADO', pageW / 2, pageH / 2, {
+        align: 'center',
+        angle: -35
+      });
+    }
+  }
+
+  doc.save(`ANSO-${q.numero || 'cotizacion'}.pdf`);
+
 
   drawFooter();
 
