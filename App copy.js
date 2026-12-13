@@ -1,0 +1,1301 @@
+
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ActivityIndicator, Alert, Image, Platform, Pressable, ScrollView,
+  StyleSheet, Text, TextInput, View
+} from 'react-native';
+import { StatusBar } from 'expo-status-bar';
+import { createClient } from '@supabase/supabase-js';
+import { jsPDF } from 'jspdf';
+import { Asset } from 'expo-asset';
+
+const SUPABASE_URL = process.env.EXPO_PUBLIC_SUPABASE_URL;
+const SUPABASE_KEY = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
+const supabase = SUPABASE_URL && SUPABASE_KEY ? createClient(SUPABASE_URL, SUPABASE_KEY) : null;
+const ansoLogoAsset = require('./assets/anso-logo.png');
+
+const WINE = '#781d26';
+const DARK = '#242326';
+const MUTED = '#77747a';
+const money = n => Number(n || 0).toLocaleString('es-MX', { style: 'currency', currency: 'MXN' });
+const dateToday = () => new Date().toISOString().slice(0, 10);
+const newItem = () => ({ id: `${Date.now()}-${Math.random()}`, cantidad: '1', descripcion: '', precio: '0' });
+
+const emptyQuote = numero => ({
+  id: null,
+  numero,
+  fecha: dateToday(),
+  cliente: '',
+  domicilio: '',
+  rfc: '',
+  telefono: '',
+  pagado: false,
+  notas: 'Condiciones 70% de anticipo del Proyecto y el resto sobre avance.\nNotas del Proyecto.',
+  partidas: [newItem()]
+});
+
+const amount = item => Math.max(0, Number(item.cantidad || 0)) * Math.max(0, Number(item.precio || 0));
+
+function numberWords(value) {
+  const n = Math.round(Number(value || 0) * 100) / 100;
+  const whole = Math.floor(n);
+  const cents = Math.round((n - whole) * 100);
+
+  const units = ['cero', 'uno', 'dos', 'tres', 'cuatro', 'cinco', 'seis', 'siete', 'ocho', 'nueve'];
+  const tens = ['', '', 'veinte', 'treinta', 'cuarenta', 'cincuenta', 'sesenta', 'setenta', 'ochenta', 'noventa'];
+  const hundreds = ['', 'ciento', 'doscientos', 'trescientos', 'cuatrocientos', 'quinientos', 'seiscientos', 'setecientos', 'ochocientos', 'novecientos'];
+
+  function under1000(x) {
+    if (x === 0) return '';
+    if (x === 100) return 'cien';
+    if (x < 10) return units[x];
+    if (x < 20) return ['diez', 'once', 'doce', 'trece', 'catorce', 'quince', 'dieciséis', 'diecisiete', 'dieciocho', 'diecinueve'][x - 10];
+    if (x < 30) return x === 20 ? 'veinte' : 'veinti' + units[x - 20];
+    if (x < 100) return tens[Math.floor(x / 10)] + (x % 10 ? ' y ' + units[x % 10] : '');
+    return hundreds[Math.floor(x / 100)] + (x % 100 ? ' ' + under1000(x % 100) : '');
+  }
+
+  function words(x) {
+    if (x === 0) return 'cero';
+
+    const parts = [];
+    const millions = Math.floor(x / 1000000);
+    const thousands = Math.floor((x % 1000000) / 1000);
+    const rest = x % 1000;
+
+    if (millions) parts.push(millions === 1 ? 'un millón' : under1000(millions) + ' millones');
+    if (thousands) parts.push(thousands === 1 ? 'mil' : under1000(thousands) + ' mil');
+    if (rest) parts.push(under1000(rest));
+
+    return parts.join(' ');
+  }
+
+  return `${words(whole).toUpperCase()} PESOS ${String(cents).padStart(2, '0')}/100 M.N.`;
+}
+
+
+
+async function generatePDF(q, subtotal) {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'letter' });
+
+  // Cargar logotipo oficial.
+  const logoAsset = Asset.fromModule(ansoLogoAsset);
+  await logoAsset.downloadAsync();
+
+  const logoUri = logoAsset.localUri || logoAsset.uri;
+  const logoImage = new window.Image();
+
+  await new Promise((resolve, reject) => {
+    logoImage.onload = resolve;
+    logoImage.onerror = () => reject(new Error('No se pudo cargar el logotipo de ANSO.'));
+    logoImage.src = logoUri;
+  });
+
+  const pageW = 215.9;
+  const pageH = 279.4;
+
+  const x0 = 14;
+  const x1 = 31;
+  const x2 = 142;
+  const x3 = 174;
+  const x4 = 202;
+
+  const tableTop = 114;
+  const contentStart = 128;
+  const tableBottom = 236;
+
+  // Espacio reservado para los conceptos.
+  // El pie de página queda reservado para la última página.
+  const contentLimit = 232;
+
+  const lineHeight = 3.6;
+  const rowSpacing = 3.2;
+  const minRowHeight = 6.3;
+
+  const line = (x1p, y1p, x2p, y2p, w = 0.55) => {
+    doc.setDrawColor(120, 29, 38);
+    doc.setLineWidth(w);
+    doc.line(x1p, y1p, x2p, y2p);
+  };
+
+  const rect = (x, y, w, h, r = 2) => {
+    doc.setDrawColor(120, 29, 38);
+    doc.setLineWidth(0.8);
+    doc.roundedRect(x, y, w, h, r, r);
+  };
+
+  const txt = (s, x, y, size = 8, style = 'normal', color = [35, 35, 35]) => {
+    doc.setFont('helvetica', style);
+    doc.setFontSize(size);
+    doc.setTextColor(...color);
+    doc.text(String(s ?? ''), x, y);
+  };
+
+  function drawPageHeader() {
+    doc.setFillColor(255, 255, 255);
+    doc.rect(0, 0, pageW, pageH, 'F');
+
+    // Encabezado de marca.
+    doc.addImage(logoImage, 'PNG', 14, 10, 42, 30.9);
+    txt('ARQUITECTURA SUSTENTABLE', 72, 16, 16, 'bold');
+    txt('Proyecto y Construcción', 84, 24, 13, 'bold');
+
+    doc.setFillColor(120, 29, 38);
+    doc.rect(67, 27, 135, 7, 'F');
+
+    txt(
+      'calidad, eficiencia y confianza para tu confort es nuestro compromiso',
+      70, 31.8, 7, 'bold', [255, 255, 255]
+    );
+
+    txt('Arq. Olga Angulo Solis', 67, 43, 10, 'bold');
+    txt('Cel. 55 1499-3966', 139, 43, 9, 'bold');
+    txt('olgaangulosolis@yahoo.com.mx', 128, 49, 8, 'bold');
+    txt('Bulevar Jorobas a Huehuetoca Km 31.5 Barrio Saltillo', 119, 54, 6, 'bold');
+    txt('C.P. 54680, Huehuetoca, Edo. de México, R.F.C. AUSO 610929KA7', 95, 58, 5.6, 'bold');
+    txt('C.U.R.P. AUSO610929MDFNLL08', 137, 62, 5.6, 'bold');
+    txt('AVALÚOS, CONSTRUCCIÓN, DECORACIÓN Y MANTENIMIENTO', 15, 68, 7, 'bold');
+
+    // Datos del cliente y recibo.
+    rect(14, 72, 116, 38);
+    line(14, 82, 130, 82);
+    line(14, 91, 130, 91);
+    line(14, 100, 130, 100);
+
+    txt('CLIENTE:', 16, 79, 7, 'bold');
+    txt(q.cliente, 34, 79, 8);
+    txt('DOMICILIO:', 16, 88, 7, 'bold');
+    txt(q.domicilio, 38, 88, 7);
+    txt('RFC:', 16, 107, 7, 'bold');
+    txt(q.rfc, 27, 107, 7);
+    txt('TEL.:', 84, 107, 7, 'bold');
+    txt(q.telefono, 96, 107, 7);
+
+    rect(133, 72, 69, 16);
+    txt('N° de Recibo:', 136, 78, 9, 'bold');
+    txt(q.numero, 160, 78, 9);
+
+    rect(133, 91, 69, 19);
+    txt('Fecha de Expedición:', 136, 97, 8, 'bold');
+    txt(q.fecha, 136, 104, 8);
+  }
+
+  function drawTable() {
+    rect(x0, tableTop, x4 - x0, tableBottom - tableTop, 2.5);
+
+    line(x0, 122, x4, 122, 0.8);
+    [x1, x2, x3].forEach(x => line(x, tableTop, x, tableBottom, 0.6));
+
+    txt('CANT.', 17, 119, 8, 'bold');
+    txt('DESCRIPCIÓN', 82, 119, 8, 'bold');
+    txt('P. UNITARIO', 146, 119, 7.5, 'bold');
+    txt('IMPORTE', 181, 119, 8, 'bold');
+  }
+
+  function startPage() {
+    drawPageHeader();
+    drawTable();
+    return contentStart;
+  }
+
+  function addPage() {
+    doc.addPage();
+    return startPage();
+  }
+
+  // Recuperar TODOS los conceptos con contenido.
+  const rows = (q.partidas || []).filter(p =>
+    String(p.descripcion || '').trim() !== '' ||
+    Number(p.precio || 0) !== 0
+  );
+
+  let y = startPage();
+
+  // Dibujar todos los conceptos, sin límite de cantidad.
+  rows.forEach((p) => {
+    const descripcion = String(p.descripcion || '').trim();
+    const descLines = descripcion
+      ? doc.splitTextToSize(descripcion, 106)
+      : [''];
+
+    // Altura necesaria para el concepto completo.
+    const requiredHeight = Math.max(
+      minRowHeight,
+      descLines.length * lineHeight + rowSpacing
+    );
+
+    // Si no cabe el concepto completo, comenzar en otra página.
+    if (y + requiredHeight > contentLimit) {
+      y = addPage();
+    }
+
+    // Conceptos excepcionalmente largos también pueden continuar
+    // en páginas adicionales sin perder líneas.
+    let lineIndex = 0;
+    let firstPart = true;
+
+    while (lineIndex < descLines.length) {
+      const availableHeight = contentLimit - y;
+      const availableLines = Math.floor(
+        (availableHeight - rowSpacing) / lineHeight
+      );
+
+      if (availableLines <= 0) {
+        y = addPage();
+        continue;
+      }
+
+      const chunk = descLines.slice(
+        lineIndex,
+        lineIndex + availableLines
+      );
+
+      // Cantidad, precio e importe aparecen una sola vez,
+      // al principio del concepto.
+      if (firstPart) {
+        txt(p.cantidad, 17, y, 7);
+        txt(money(p.precio), 144, y, 7);
+        txt(money(amount(p)), 176, y, 7);
+      }
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7);
+      doc.setTextColor(35, 35, 35);
+      doc.text(chunk, 33, y, { lineHeightFactor: 1.15 });
+
+      const usedHeight = Math.max(
+        minRowHeight,
+        chunk.length * lineHeight + rowSpacing
+      );
+
+      y += usedHeight;
+      lineIndex += chunk.length;
+      firstPart = false;
+
+      // Si todavía faltan líneas de este concepto,
+      // continuar en una página nueva.
+      if (lineIndex < descLines.length) {
+        y = addPage();
+      }
+    }
+  });
+
+  // El pie de página se dibuja solamente en la última página.
+  function drawFooter() {
+    rect(14, 239, 188, 13, 1.5);
+    txt('IMPORTE CON LETRA:', 16, 244, 6.5, 'bold');
+
+    const wordsLines = doc.splitTextToSize(numberWords(subtotal), 178);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.5);
+    doc.setTextColor(35, 35, 35);
+    doc.text(wordsLines, 16, 248);
+
+    doc.setFillColor(120, 29, 38);
+    doc.roundedRect(14, 254, 110, 14, 1.5, 1.5, 'F');
+
+    const notesLines = doc.splitTextToSize(q.notas || '', 102);
+
+    doc.setTextColor(255, 255, 255);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7);
+    doc.text(notesLines.slice(0, 3), 18, 259);
+
+    rect(132, 254, 70, 22);
+    line(132, 264, 202, 264);
+
+    txt('SUB-TOTAL', 136, 260, 8, 'bold');
+    txt(money(subtotal), 169, 260, 9, 'bold');
+    txt('TOTAL', 146, 272, 10, 'bold');
+    txt(money(subtotal), 169, 272, 9, 'bold');
+
+    line(69, 278, 130, 278, 0.5);
+    txt('RECIBÍ DE CONFORMIDAD', 86, 282, 6.5, 'bold');
+  }
+
+  drawFooter();
+
+  // Marca de agua en todas las páginas.
+  if (q.pagado) {
+    const totalPages = doc.getNumberOfPages();
+
+    for (let page = 1; page <= totalPages; page++) {
+      doc.setPage(page);
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(48);
+      doc.setTextColor(220, 130, 130);
+
+      doc.text('PAGADO', pageW / 2, pageH / 2, {
+        align: 'center',
+        angle: -35
+      });
+    }
+  }
+
+  doc.save(`ANSO-${q.numero || 'cotizacion'}.pdf`);
+}
+
+
+
+
+
+function Field({ label, value, onChange, placeholder, multiline = false, keyboardType }) {
+  return (
+    <View style={styles.field}>
+      <Text style={styles.label}>{label}</Text>
+      <TextInput
+        value={String(value ?? '')}
+        onChangeText={onChange}
+        placeholder={placeholder || label}
+        placeholderTextColor="#aaa6aa"
+        multiline={multiline}
+        keyboardType={keyboardType}
+        style={[styles.input, multiline && styles.multiline]}
+      />
+    </View>
+  );
+}
+
+function Button({ title, onPress, kind = 'primary', small = false, disabled = false }) {
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={disabled}
+      style={[
+        styles.button,
+        kind === 'secondary' && styles.secondaryButton,
+        kind === 'danger' && styles.dangerButton,
+        kind === 'paid' && styles.paidButton,
+        small && styles.smallButton,
+        disabled && { opacity: 0.45 }
+      ]}
+    >
+      <Text
+        style={[
+          styles.buttonText,
+          kind !== 'primary' && kind !== 'paid' && styles.secondaryText,
+          kind === 'paid' && styles.paidButtonText
+        ]}
+      >
+        {title}
+      </Text>
+    </Pressable>
+  );
+}
+
+export default function App() {
+  const [session, setSession] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [quotes, setQuotes] = useState([]);
+  const [screen, setScreen] = useState('list');
+  const [quote, setQuote] = useState(emptyQuote('COT-0001'));
+  const [saving, setSaving] = useState(false);
+  const [search, setSearch] = useState('');
+
+  const subtotal = useMemo(
+    () => (quote.partidas || []).reduce((s, p) => s + amount(p), 0),
+    [quote.partidas]
+  );
+
+  useEffect(() => {
+    if (!supabase) {
+      setLoading(false);
+      return;
+    }
+
+    supabase.auth.getSession().then(({ data }) => {
+      setSession(data.session);
+      setLoading(false);
+    });
+
+    const {
+      data: { subscription }
+    } = supabase.auth.onAuthStateChange((_event, s) => setSession(s));
+
+    return () => subscription.unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    if (session) loadQuotes();
+  }, [session]);
+
+  async function loadQuotes() {
+    const { data, error } = await supabase
+      .from('cotizaciones')
+      .select('*')
+      .order('created_at', { ascending: false });
+
+    if (error) notify(error.message);
+    else setQuotes(data || []);
+  }
+
+  function notify(message) {
+    if (Platform.OS === 'web') window.alert(message);
+    else Alert.alert('ANSO', message);
+  }
+
+  async function login() {
+    if (!email.trim() || !password) {
+      return notify('Escribe tu correo y contraseña.');
+    }
+
+    setLoading(true);
+
+    const { error } = await supabase.auth.signInWithPassword({
+      email: email.trim(),
+      password
+    });
+
+    setLoading(false);
+
+    if (error) notify(error.message);
+  }
+
+  async function saveQuote() {
+    if (!quote.cliente.trim()) {
+      return notify('Escribe el nombre del cliente.');
+    }
+
+    if (!(quote.partidas || []).some(p => p.descripcion.trim())) {
+      return notify('Agrega al menos un concepto.');
+    }
+
+    setSaving(true);
+
+    const payload = {
+      user_id: session.user.id,
+      numero: quote.numero,
+      fecha: quote.fecha,
+      cliente: quote.cliente,
+      domicilio: quote.domicilio,
+      rfc: quote.rfc,
+      telefono: quote.telefono,
+      notas: quote.notas,
+      partidas: quote.partidas,
+      pagado: Boolean(quote.pagado),
+      subtotal,
+      total: subtotal,
+      updated_at: new Date().toISOString()
+    };
+
+    let result;
+
+    if (quote.id) {
+      result = await supabase
+        .from('cotizaciones')
+        .update(payload)
+        .eq('id', quote.id);
+    } else {
+      result = await supabase
+        .from('cotizaciones')
+        .insert(payload);
+    }
+
+    setSaving(false);
+
+    if (result.error) return notify(result.error.message);
+
+    await loadQuotes();
+    setScreen('list');
+    notify('Cotización guardada.');
+  }
+
+  function startNew() {
+    const next = `COT-${String(Date.now()).slice(-6)}`;
+    setQuote(emptyQuote(next));
+    setScreen('editor');
+  }
+
+  function editQuote(q) {
+    setQuote({
+      ...q,
+      pagado: Boolean(q.pagado),
+      partidas: Array.isArray(q.partidas) && q.partidas.length
+        ? q.partidas
+        : [newItem()]
+    });
+
+    setScreen('editor');
+  }
+
+  async function deleteQuote(q) {
+    const ok = Platform.OS === 'web'
+      ? window.confirm(`¿Eliminar ${q.numero}?`)
+      : true;
+
+    if (!ok) return;
+
+    const { error } = await supabase
+      .from('cotizaciones')
+      .delete()
+      .eq('id', q.id);
+
+    if (error) notify(error.message);
+    else loadQuotes();
+  }
+
+  // Cambia el estado de pago directamente desde la lista.
+  async function togglePaid(q) {
+    const nuevoEstado = !q.pagado;
+
+    const { error } = await supabase
+      .from('cotizaciones')
+      .update({
+        pagado: nuevoEstado,
+        updated_at: new Date().toISOString()
+      })
+      .eq('id', q.id);
+
+    if (error) {
+      notify(error.message);
+      return;
+    }
+
+    setQuotes(prev =>
+      prev.map(item =>
+        item.id === q.id
+          ? { ...item, pagado: nuevoEstado }
+          : item
+      )
+    );
+  }
+
+  function update(field, value) {
+    setQuote(prev => ({ ...prev, [field]: value }));
+  }
+
+  function updateItem(id, field, value) {
+    setQuote(prev => ({
+      ...prev,
+      partidas: prev.partidas.map(p =>
+        p.id === id ? { ...p, [field]: value } : p
+      )
+    }));
+  }
+
+  function addItem() {
+    update('partidas', [...quote.partidas, newItem()]);
+  }
+
+  function removeItem(id) {
+    const next = quote.partidas.filter(p => p.id !== id);
+    update('partidas', next.length ? next : [newItem()]);
+  }
+
+  if (loading) {
+    return (
+      <View style={styles.center}>
+        <ActivityIndicator size="large" color={WINE} />
+        <Text style={styles.muted}>Cargando ANSO…</Text>
+      </View>
+    );
+  }
+
+  if (!supabase) {
+    return (
+      <View style={styles.center}>
+        <View style={styles.setupCard}>
+          <Brand />
+          <Text style={styles.heading}>Conecta tu proyecto Supabase</Text>
+          <Text style={styles.muted}>
+            Crea un archivo .env a partir de .env.example, agrega la URL y la clave pública de Supabase y reinicia Expo.
+          </Text>
+        </View>
+      </View>
+    );
+  }
+
+  if (!session) {
+    return (
+      <View style={styles.center}>
+        <View style={styles.loginCard}>
+          <Brand />
+          <Text style={styles.heading}>Bienvenido</Text>
+          <Text style={styles.muted}>Inicia sesión para administrar tus cotizaciones.</Text>
+
+          <Field label="Correo electrónico" value={email} onChange={setEmail} />
+          <Field label="Contraseña" value={password} onChange={setPassword} />
+
+          <Button title="Iniciar sesión" onPress={login} />
+        </View>
+      </View>
+    );
+  }
+
+  const filtered = quotes.filter(q =>
+    `${q.numero} ${q.cliente}`.toLowerCase().includes(search.toLowerCase())
+  );
+
+  return (
+    <View style={styles.app}>
+      <StatusBar style="dark" />
+
+      <View style={styles.topbar}>
+        <Brand compact />
+
+        <View style={styles.topActions}>
+          <Text style={styles.userEmail}>{session.user.email}</Text>
+          <Button
+            title="Salir"
+            kind="secondary"
+            small
+            onPress={() => supabase.auth.signOut()}
+          />
+        </View>
+      </View>
+
+      <ScrollView contentContainerStyle={styles.content}>
+        {screen === 'list' ? (
+          <>
+            <View style={styles.pageHeading}>
+              <View>
+                <Text style={styles.eyebrow}>PANEL DE CONTROL</Text>
+                <Text style={styles.heading}>Cotizaciones</Text>
+                <Text style={styles.muted}>Administra tus presupuestos de ANSO.</Text>
+              </View>
+
+              <Button title="+ Nueva cotización" onPress={startNew} />
+            </View>
+
+            <View style={styles.statsRow}>
+              <Stat label="Cotizaciones" value={quotes.length} />
+              <Stat
+                label="Total cotizado"
+                value={money(quotes.reduce((s, q) => s + Number(q.total || 0), 0))}
+              />
+            </View>
+
+            <View style={styles.panel}>
+              <Field
+                label="Buscar"
+                value={search}
+                onChange={setSearch}
+                placeholder="Número o nombre del cliente…"
+              />
+
+              {filtered.length === 0 ? (
+                <View style={styles.empty}>
+                  <Text style={styles.emptyTitle}>No hay cotizaciones</Text>
+                  <Text style={styles.muted}>Crea la primera para comenzar.</Text>
+                </View>
+              ) : (
+                filtered.map(q => (
+                  <View key={q.id} style={styles.quoteRow}>
+                    <View style={{ flex: 1, minWidth: 160 }}>
+                      <Text style={styles.quoteNumber}>{q.numero}</Text>
+                      <Text style={styles.quoteClient}>{q.cliente}</Text>
+                      <Text style={styles.muted}>{q.fecha}</Text>
+                    </View>
+
+                    <Text style={styles.quoteAmount}>{money(q.total)}</Text>
+
+                    <View style={styles.rowActions}>
+                      <Button
+                        title="Editar"
+                        kind="secondary"
+                        small
+                        onPress={() => editQuote(q)}
+                      />
+
+                      <Button
+                        title="PDF"
+                        kind="secondary"
+                        small
+                        onPress={() => generatePDF(q, Number(q.total || 0))}
+                      />
+
+                      <Button
+                        title={q.pagado ? '✓ Pagado' : 'Pagado'}
+                        kind={q.pagado ? 'paid' : 'secondary'}
+                        small
+                        onPress={() => togglePaid(q)}
+                      />
+
+                      <Button
+                        title="×"
+                        kind="danger"
+                        small
+                        onPress={() => deleteQuote(q)}
+                      />
+                    </View>
+                  </View>
+                ))
+              )}
+            </View>
+          </>
+        ) : (
+          <>
+            <View style={styles.pageHeading}>
+              <View>
+                <Text style={styles.eyebrow}>ANSO / PRESUPUESTO</Text>
+                <Text style={styles.heading}>
+                  {quote.id ? 'Editar cotización' : 'Nueva cotización'}
+                </Text>
+                <Text style={styles.muted}>Completa los datos y agrega los conceptos.</Text>
+              </View>
+
+              <Button
+                title="← Volver"
+                kind="secondary"
+                onPress={() => setScreen('list')}
+              />
+            </View>
+
+            <View style={styles.panel}>
+              <Text style={styles.sectionTitle}>Datos generales</Text>
+
+              <View style={styles.fieldsGrid}>
+                <Field
+                  label="N° de recibo / cotización"
+                  value={quote.numero}
+                  onChange={v => update('numero', v)}
+                />
+
+                <Field
+                  label="Fecha de expedición"
+                  value={quote.fecha}
+                  onChange={v => update('fecha', v)}
+                  placeholder="AAAA-MM-DD"
+                />
+
+                <Field
+                  label="Cliente"
+                  value={quote.cliente}
+                  onChange={v => update('cliente', v)}
+                />
+
+                <Field
+                  label="Teléfono"
+                  value={quote.telefono}
+                  onChange={v => update('telefono', v)}
+                />
+
+                <Field
+                  label="Domicilio"
+                  value={quote.domicilio}
+                  onChange={v => update('domicilio', v)}
+                />
+
+                <Field
+                  label="RFC"
+                  value={quote.rfc}
+                  onChange={v => update('rfc', v)}
+                />
+              </View>
+
+              <View style={styles.sectionHeader}>
+                <Text style={styles.sectionTitle}>Conceptos y partidas</Text>
+                <Button
+                  title="+ Agregar concepto"
+                  kind="secondary"
+                  small
+                  onPress={addItem}
+                />
+              </View>
+
+              <View style={styles.itemsHeader}>
+                <Text style={{ flex: 0.7 }}>CANT.</Text>
+                <Text style={{ flex: 3 }}>DESCRIPCIÓN</Text>
+                <Text style={{ flex: 1.2 }}>P. UNITARIO</Text>
+                <Text style={{ flex: 1.2 }}>IMPORTE</Text>
+                <Text style={{ width: 28 }} />
+              </View>
+
+              {quote.partidas.map((p, i) => (
+                <View key={p.id} style={styles.itemRow}>
+                  <TextInput
+                    value={String(p.cantidad)}
+                    onChangeText={v => updateItem(p.id, 'cantidad', v)}
+                    keyboardType="decimal-pad"
+                    style={[styles.input, styles.qty]}
+                  />
+
+                  <TextInput
+                    value={p.descripcion}
+                    onChangeText={v => updateItem(p.id, 'descripcion', v)}
+                    placeholder={`Concepto ${i + 1}`}
+                    style={[styles.input, styles.desc]}
+                  />
+
+                  <TextInput
+                    value={String(p.precio)}
+                    onChangeText={v => updateItem(p.id, 'precio', v)}
+                    keyboardType="decimal-pad"
+                    style={[styles.input, styles.price]}
+                  />
+
+                  <Text style={styles.itemAmount}>{money(amount(p))}</Text>
+
+                  <Pressable
+                    onPress={() => removeItem(p.id)}
+                    style={styles.remove}
+                  >
+                    <Text style={{ color: WINE, fontWeight: '700' }}>×</Text>
+                  </Pressable>
+                </View>
+              ))}
+
+              <View style={styles.totalBox}>
+                <Text style={styles.totalLabel}>SUBTOTAL / TOTAL</Text>
+                <Text style={styles.totalValue}>{money(subtotal)}</Text>
+              </View>
+
+              <Text style={styles.words}>{numberWords(subtotal)}</Text>
+
+              <Field
+                label="Condiciones y notas del proyecto"
+                value={quote.notas}
+                onChange={v => update('notas', v)}
+                multiline
+              />
+
+              <View style={styles.footerActions}>
+                <Button
+                  title="Cancelar"
+                  kind="secondary"
+                  onPress={() => setScreen('list')}
+                />
+
+                <Button
+                  title="Descargar PDF"
+                  kind="secondary"
+                  onPress={() => generatePDF(quote, subtotal)}
+                />
+
+                <Button
+                  title={saving ? 'Guardando…' : 'Guardar cotización'}
+                  onPress={saveQuote}
+                  disabled={saving}
+                />
+              </View>
+            </View>
+          </>
+        )}
+
+        <Text style={styles.bottomNote}>
+          ANSO · Arquitectura Sustentable · Proyecto y Construcción
+        </Text>
+      </ScrollView>
+    </View>
+  );
+}
+
+function Brand({ compact = false }) {
+  return (
+    <View style={styles.brand}>
+      <Image
+        source={require('./assets/anso-logo.png')}
+        style={[styles.logo, compact && styles.logoSmall]}
+        resizeMode="contain"
+      />
+    </View>
+  );
+}
+
+function Stat({ label, value }) {
+  return (
+    <View style={styles.stat}>
+      <Text style={styles.statLabel}>{label}</Text>
+      <Text style={styles.statValue}>{value}</Text>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  app: {
+    flex: 1,
+    backgroundColor: '#f5f4f3',
+    minHeight: '100vh'
+  },
+
+  topbar: {
+    backgroundColor: '#fff',
+    borderBottomWidth: 1,
+    borderBottomColor: '#e9e6e4',
+    paddingHorizontal: 24,
+    paddingVertical: 12,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 12
+  },
+
+  topActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12
+  },
+
+  userEmail: {
+    fontSize: 12,
+    color: MUTED
+  },
+
+  content: {
+    width: '100%',
+    maxWidth: 1120,
+    alignSelf: 'center',
+    padding: 24,
+    paddingBottom: 50
+  },
+
+  brand: {
+    flexDirection: 'row',
+    alignItems: 'center'
+  },
+
+  logo: {
+    width: 190,
+    height: 140
+  },
+
+  logoSmall: {
+    width: 132,
+    height: 96
+  },
+
+  pageHeading: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 16,
+    marginBottom: 22
+  },
+
+  eyebrow: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 1.6,
+    color: WINE,
+    marginBottom: 5
+  },
+
+  heading: {
+    fontSize: 28,
+    fontWeight: '800',
+    color: DARK
+  },
+
+  muted: {
+    fontSize: 13,
+    color: MUTED,
+    lineHeight: 19,
+    marginTop: 4
+  },
+
+  panel: {
+    backgroundColor: '#fff',
+    borderRadius: 14,
+    padding: 20,
+    borderWidth: 1,
+    borderColor: '#ebe8e6',
+    marginBottom: 18
+  },
+
+  statsRow: {
+    flexDirection: 'row',
+    gap: 14,
+    marginBottom: 18,
+    flexWrap: 'wrap'
+  },
+
+  stat: {
+    backgroundColor: '#fff',
+    borderWidth: 1,
+    borderColor: '#ebe8e6',
+    borderRadius: 12,
+    padding: 16,
+    minWidth: 180,
+    flexGrow: 1
+  },
+
+  statLabel: {
+    fontSize: 12,
+    color: MUTED
+  },
+
+  statValue: {
+    fontSize: 22,
+    fontWeight: '800',
+    color: DARK,
+    marginTop: 7
+  },
+
+  field: {
+    flex: 1,
+    minWidth: 160,
+    marginBottom: 12
+  },
+
+  label: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#625e61',
+    marginBottom: 6
+  },
+
+  input: {
+    borderWidth: 1,
+    borderColor: '#dedad8',
+    borderRadius: 8,
+    paddingHorizontal: 11,
+    paddingVertical: 10,
+    fontSize: 14,
+    color: DARK,
+    backgroundColor: '#fff',
+    minHeight: 40,
+    outlineStyle: 'none'
+  },
+
+  multiline: {
+    minHeight: 76,
+    textAlignVertical: 'top'
+  },
+
+  fieldsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12
+  },
+
+  sectionTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: DARK,
+    marginBottom: 14
+  },
+
+  sectionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 10,
+    marginTop: 14
+  },
+
+  button: {
+    backgroundColor: WINE,
+    paddingHorizontal: 16,
+    paddingVertical: 11,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+
+  buttonText: {
+    color: '#fff',
+    fontWeight: '700',
+    fontSize: 13
+  },
+
+  secondaryButton: {
+    backgroundColor: '#fff',
+    borderWidth: 1,
+    borderColor: '#d9d3d1'
+  },
+
+  secondaryText: {
+    color: DARK
+  },
+
+  dangerButton: {
+    backgroundColor: '#fff',
+    borderWidth: 1,
+    borderColor: '#e7c9ca'
+  },
+
+  // Botón verde para cotizaciones pagadas.
+  paidButton: {
+    backgroundColor: '#16A34A',
+    borderWidth: 1,
+    borderColor: '#15803D'
+  },
+
+  paidButtonText: {
+    color: '#FFFFFF'
+  },
+
+  smallButton: {
+    paddingHorizontal: 10,
+    paddingVertical: 7
+  },
+
+  quoteRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 16,
+    borderTopWidth: 1,
+    borderTopColor: '#efedeb',
+    paddingVertical: 15,
+    flexWrap: 'wrap'
+  },
+
+  quoteNumber: {
+    fontWeight: '800',
+    color: WINE,
+    fontSize: 13
+  },
+
+  quoteClient: {
+    fontWeight: '700',
+    color: DARK,
+    fontSize: 15,
+    marginTop: 3
+  },
+
+  quoteAmount: {
+    fontWeight: '800',
+    fontSize: 14,
+    color: DARK,
+    minWidth: 110
+  },
+
+  rowActions: {
+    flexDirection: 'row',
+    gap: 7,
+    flexWrap: 'wrap'
+  },
+
+  empty: {
+    alignItems: 'center',
+    padding: 36
+  },
+
+  emptyTitle: {
+    fontWeight: '800',
+    fontSize: 16,
+    color: DARK
+  },
+
+  itemsHeader: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#e8e4e2',
+    marginTop: 8
+  },
+
+  itemRow: {
+    flexDirection: 'row',
+    gap: 8,
+    alignItems: 'center',
+    paddingVertical: 7,
+    borderBottomWidth: 1,
+    borderBottomColor: '#f0eeec'
+  },
+
+  qty: {
+    flex: 0.7,
+    minWidth: 50
+  },
+
+  desc: {
+    flex: 3,
+    minWidth: 130
+  },
+
+  price: {
+    flex: 1.2,
+    minWidth: 80
+  },
+
+  itemAmount: {
+    flex: 1.2,
+    minWidth: 75,
+    fontSize: 12,
+    fontWeight: '700',
+    color: DARK
+  },
+
+  remove: {
+    width: 28,
+    height: 34,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+
+  totalBox: {
+    marginTop: 18,
+    marginLeft: 'auto',
+    width: 260,
+    maxWidth: '100%',
+    backgroundColor: '#f8f5f4',
+    borderRadius: 9,
+    padding: 14,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center'
+  },
+
+  totalLabel: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: DARK
+  },
+
+  totalValue: {
+    fontSize: 18,
+    fontWeight: '900',
+    color: WINE
+  },
+
+  words: {
+    fontSize: 10,
+    color: MUTED,
+    textAlign: 'right',
+    marginTop: 8,
+    marginBottom: 16
+  },
+
+  footerActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    flexWrap: 'wrap',
+    gap: 9,
+    marginTop: 10
+  },
+
+  bottomNote: {
+    textAlign: 'center',
+    fontSize: 10,
+    color: '#99949a',
+    marginTop: 12
+  },
+
+  center: {
+    flex: 1,
+    minHeight: '100vh',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#f5f4f3',
+    padding: 20
+  },
+
+  loginCard: {
+    backgroundColor: '#fff',
+    padding: 28,
+    borderRadius: 16,
+    width: '100%',
+    maxWidth: 430,
+    borderWidth: 1,
+    borderColor: '#ebe8e6'
+  },
+
+  setupCard: {
+    backgroundColor: '#fff',
+    padding: 28,
+    borderRadius: 16,
+    width: '100%',
+    maxWidth: 500,
+    borderWidth: 1,
+    borderColor: '#ebe8e6'
+  }
+});
