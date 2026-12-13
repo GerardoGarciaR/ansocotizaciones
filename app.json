@@ -1,0 +1,17 @@
+{
+  "expo": {
+    "name": "ANSO Cotizaciones",
+    "slug": "anso-cotizaciones",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "web": {
+      "bundler": "metro",
+      "name": "ANSO Cotizaciones",
+      "shortName": "ANSO"
+    },
+    "plugins": [
+      "expo-asset"
+    ]
+  }
+}
