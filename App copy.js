@@ -1,7 +1,7 @@
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator, Alert, Image, Platform, Pressable, ScrollView,
+  ActivityIndicator, Alert, Animated, Image, Modal, Platform, Pressable, ScrollView,
   StyleSheet, Text, TextInput, View
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
@@ -18,7 +18,25 @@ const WINE = '#781d26';
 const DARK = '#242326';
 const MUTED = '#77747a';
 const money = n => Number(n || 0).toLocaleString('es-MX', { style: 'currency', currency: 'MXN' });
-const dateToday = () => new Date().toISOString().slice(0, 10);
+
+// Convierte lo tecleado en centavos.
+// Ejemplo: "1234" = 12.34 pesos.
+const priceInputToNumber = value => {
+  const digits = String(value ?? '').replace(/\D/g, '');
+  return Number(digits || 0) / 100;
+};
+
+// Presenta siempre el precio con formato de moneda.
+const priceInputDisplay = value => money(value);
+
+
+const dateToday = () => {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};
 const newItem = () => ({ id: `${Date.now()}-${Math.random()}`, cantidad: '1', descripcion: '', precio: '0' });
 
 const emptyQuote = numero => ({
@@ -75,7 +93,7 @@ function numberWords(value) {
 
 
 
-async function generatePDF(q, subtotal) {
+async function generatePDF(q, subtotal, mode = 'download') {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'letter' });
 
   // Cargar logotipo oficial.
@@ -281,13 +299,12 @@ async function generatePDF(q, subtotal) {
   });
 
 
-  // El pie de página se dibuja solamente en la última página.
+  // El pie de página se dibuja una sola vez, en la última página.
   function drawFooter() {
     rect(14, 239, 188, 13, 1.5);
     txt('IMPORTE CON LETRA:', 16, 244, 6.5, 'bold');
 
     const wordsLines = doc.splitTextToSize(numberWords(subtotal), 178);
-
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(6.5);
     doc.setTextColor(35, 35, 35);
@@ -295,9 +312,7 @@ async function generatePDF(q, subtotal) {
 
     doc.setFillColor(120, 29, 38);
     doc.roundedRect(14, 254, 110, 14, 1.5, 1.5, 'F');
-
     const notesLines = doc.splitTextToSize(q.notas || '', 102);
-
     doc.setTextColor(255, 255, 255);
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7);
@@ -305,46 +320,29 @@ async function generatePDF(q, subtotal) {
 
     rect(132, 254, 70, 22);
     line(132, 264, 202, 264);
-
     txt('SUB-TOTAL', 136, 260, 8, 'bold');
     txt(money(subtotal), 169, 260, 9, 'bold');
     txt('TOTAL', 146, 272, 10, 'bold');
     txt(money(subtotal), 169, 272, 9, 'bold');
-
-    // Firma.
     line(69, 274, 130, 274, 0.5);
     txt('RECIBÍ DE CONFORMIDAD', 86, 278, 6.5, 'bold');
   }
 
   drawFooter();
 
-  // Numeración de páginas.
+  // Numeración y marca de agua en todas las páginas.
   const totalPages = doc.getNumberOfPages();
-
   for (let page = 1; page <= totalPages; page++) {
     doc.setPage(page);
-
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7);
     doc.setTextColor(120, 29, 38);
+    doc.text(`Página ${page} de ${totalPages}`, 201, 276.5, { align: 'right' });
 
-    doc.text(
-      `Página ${page} de ${totalPages}`,
-      201,
-      276.5,
-      { align: 'right' }
-    );
-  }
-
-  // Marca de agua en todas las páginas.
-  if (q.pagado) {
-    for (let page = 1; page <= totalPages; page++) {
-      doc.setPage(page);
-
+    if (q.pagado) {
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(48);
       doc.setTextColor(220, 130, 130);
-
       doc.text('PAGADO', pageW / 2, pageH / 2, {
         align: 'center',
         angle: -35
@@ -352,39 +350,27 @@ async function generatePDF(q, subtotal) {
     }
   }
 
-  doc.save(`ANSO-${q.numero || 'cotizacion'}.pdf`);
+  const fileName = `ANSO-${q.numero || 'cotizacion'}.pdf`;
 
-
-  drawFooter();
-
-  // Marca de agua en todas las páginas.
-  if (q.pagado) {
-    const totalPages = doc.getNumberOfPages();
-
-    for (let page = 1; page <= totalPages; page++) {
-      doc.setPage(page);
-
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(48);
-      doc.setTextColor(220, 130, 130);
-
-      doc.text('PAGADO', pageW / 2, pageH / 2, {
-        align: 'center',
-        angle: -35
-      });
-    }
+  if (mode === 'download') {
+    doc.save(fileName);
+    return null;
   }
 
-  doc.save(`ANSO-${q.numero || 'cotizacion'}.pdf`);
+  // El modo de visualización crea una URL temporal sin descargar el archivo.
+  const pdfBlob = doc.output('blob');
+  return URL.createObjectURL(pdfBlob);
 }
 
 
 
 
 
-function Field({ label, value, onChange, placeholder, multiline = false, keyboardType }) {
+
+
+function Field({ label, value, onChange, placeholder, multiline = false, keyboardType, containerStyle }) {
   return (
-    <View style={styles.field}>
+    <View style={[styles.field, containerStyle]}>
       <Text style={styles.label}>{label}</Text>
       <TextInput
         value={String(value ?? '')}
@@ -398,6 +384,232 @@ function Field({ label, value, onChange, placeholder, multiline = false, keyboar
     </View>
   );
 }
+
+
+
+function DatePickerField({ label, value, onChange, containerStyle }) {
+  const [open, setOpen] = useState(false);
+
+  const parseDate = (date) => {
+    if (!date) return new Date();
+    const [year, month, day] = date.split('-').map(Number);
+    return new Date(year, month - 1, day);
+  };
+
+  const [visibleMonth, setVisibleMonth] = useState(() => {
+    const d = parseDate(value);
+    return new Date(d.getFullYear(), d.getMonth(), 1);
+  });
+
+  const selectedDate = parseDate(value);
+
+  const monthNames = [
+    'Enero', 'Febrero', 'Marzo', 'Abril',
+    'Mayo', 'Junio', 'Julio', 'Agosto',
+    'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'
+  ];
+
+  const weekDays = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
+
+  const year = visibleMonth.getFullYear();
+  const month = visibleMonth.getMonth();
+
+  const firstDay = (new Date(year, month, 1).getDay() + 6) % 7;
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+
+  const calendarDays = [
+    ...Array(firstDay).fill(null),
+    ...Array.from({ length: daysInMonth }, (_, i) => i + 1)
+  ];
+
+  while (calendarDays.length % 7 !== 0) {
+    calendarDays.push(null);
+  }
+
+  const formatDate = (date) => {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  };
+
+  const displayDate = value
+    ? selectedDate.toLocaleDateString('es-MX', {
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric'
+    })
+    : 'Seleccionar fecha';
+
+  function changeMonth(offset) {
+    setVisibleMonth(new Date(year, month + offset, 1));
+  }
+
+  function selectDay(day) {
+    const selected = new Date(year, month, day);
+    onChange(formatDate(selected));
+    setOpen(false);
+  }
+
+  function selectToday() {
+    const today = new Date();
+    onChange(formatDate(today));
+    setVisibleMonth(new Date(today.getFullYear(), today.getMonth(), 1));
+    setOpen(false);
+  }
+
+  return (
+    <View style={[styles.datePickerField, containerStyle]}>
+      <Text style={styles.label}>{label}</Text>
+
+      <Pressable
+        onPress={() => setOpen(!open)}
+        style={[
+          styles.datePickerTrigger,
+          open && styles.datePickerTriggerActive
+        ]}
+      >
+        <View style={styles.datePickerIcon}>
+          <Text style={styles.datePickerIconText}>▦</Text>
+        </View>
+
+        <View style={{ flex: 1 }}>
+          <Text style={[
+            styles.datePickerValue,
+            !value && { color: '#aaa6aa' }
+          ]}>
+            {displayDate}
+          </Text>
+          <Text style={styles.datePickerHint}>
+            {value || 'Pulsa para elegir una fecha'}
+          </Text>
+        </View>
+
+        <Text style={styles.datePickerChevron}>
+          {open ? '⌃' : '⌄'}
+        </Text>
+      </Pressable>
+
+
+
+      {open && (
+        <Modal
+          transparent
+          visible={open}
+          animationType="fade"
+          statusBarTranslucent
+          onRequestClose={() => setOpen(false)}
+        >
+          <Pressable
+            style={styles.calendarOverlay}
+            onPress={() => setOpen(false)}
+          >
+            <Pressable
+              style={styles.calendarModal}
+              onPress={(event) => event.stopPropagation()}
+            >
+              <View style={styles.calendarHeader}>
+                <Pressable
+                  onPress={() => changeMonth(-1)}
+                  style={styles.calendarArrow}
+                >
+                  <Text style={styles.calendarArrowText}>‹</Text>
+                </Pressable>
+
+                <View style={{ alignItems: 'center' }}>
+                  <Text style={styles.calendarMonth}>
+                    {monthNames[month]}
+                  </Text>
+                  <Text style={styles.calendarYear}>{year}</Text>
+                </View>
+
+                <Pressable
+                  onPress={() => changeMonth(1)}
+                  style={styles.calendarArrow}
+                >
+                  <Text style={styles.calendarArrowText}>›</Text>
+                </Pressable>
+              </View>
+
+              <View style={styles.calendarGrid}>
+                {weekDays.map((day, index) => (
+                  <View key={`weekday-${index}`} style={styles.calendarCell}>
+                    <Text style={styles.calendarWeekDay}>{day}</Text>
+                  </View>
+                ))}
+
+                {calendarDays.map((day, index) => {
+                  if (!day) {
+                    return (
+                      <View key={`empty-${index}`} style={styles.calendarCell} />
+                    );
+                  }
+
+                  const isSelected =
+                    selectedDate.getFullYear() === year &&
+                    selectedDate.getMonth() === month &&
+                    selectedDate.getDate() === day;
+
+                  const today = new Date();
+                  const isToday =
+                    today.getFullYear() === year &&
+                    today.getMonth() === month &&
+                    today.getDate() === day;
+
+                  return (
+                    <Pressable
+                      key={`day-${day}`}
+                      onPress={() => selectDay(day)}
+                      style={[
+                        styles.calendarCell,
+                        styles.calendarDay,
+                        isSelected && styles.calendarDaySelected,
+                        isToday && !isSelected && styles.calendarDayToday
+                      ]}
+                    >
+                      <Text style={[
+                        styles.calendarDayText,
+                        isSelected && styles.calendarDayTextSelected,
+                        isToday && !isSelected && styles.calendarDayTextToday
+                      ]}>
+                        {day}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              <View style={styles.calendarFooter}>
+                <Pressable
+                  onPress={() => {
+                    onChange('');
+                    setOpen(false);
+                  }}
+                >
+                  <Text style={styles.calendarClear}>Limpiar</Text>
+                </Pressable>
+
+                <Pressable
+                  onPress={selectToday}
+                  style={styles.calendarTodayButton}
+                >
+                  <Text style={styles.calendarTodayText}>Hoy</Text>
+                </Pressable>
+              </View>
+            </Pressable>
+          </Pressable>
+        </Modal>
+      )}
+
+
+
+
+
+    </View>
+  );
+}
+
+
 
 function Button({ title, onPress, kind = 'primary', small = false, disabled = false }) {
   return (
@@ -436,6 +648,16 @@ export default function App() {
   const [quote, setQuote] = useState(emptyQuote('COT-0001'));
   const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState('');
+
+  // Estado de los modales y acciones del PDF.
+  const [pdfMenuQuote, setPdfMenuQuote] = useState(null);
+  const [pdfPreviewQuote, setPdfPreviewQuote] = useState(null);
+  const [pdfPreviewUrl, setPdfPreviewUrl] = useState(null);
+  const [pdfMenuVisible, setPdfMenuVisible] = useState(false);
+  const [pdfPreviewVisible, setPdfPreviewVisible] = useState(false);
+  const [pdfLoading, setPdfLoading] = useState(false);
+  const pdfMenuScale = useRef(new Animated.Value(0.88)).current;
+  const pdfPreviewScale = useRef(new Animated.Value(0.94)).current;
 
   const subtotal = useMemo(
     () => (quote.partidas || []).reduce((s, p) => s + amount(p), 0),
@@ -627,6 +849,95 @@ export default function App() {
     update('partidas', next.length ? next : [newItem()]);
   }
 
+  function openPdfMenu(q) {
+    setPdfMenuQuote(q);
+    setPdfMenuVisible(true);
+    pdfMenuScale.setValue(0.88);
+    requestAnimationFrame(() => {
+      Animated.spring(pdfMenuScale, {
+        toValue: 1,
+        friction: 7,
+        tension: 85,
+        useNativeDriver: true
+      }).start();
+    });
+  }
+
+  function closePdfMenu() {
+    Animated.timing(pdfMenuScale, {
+      toValue: 0.92,
+      duration: 120,
+      useNativeDriver: true
+    }).start(() => {
+      setPdfMenuVisible(false);
+      setPdfMenuQuote(null);
+    });
+  }
+
+  async function downloadSelectedPDF() {
+    if (!pdfMenuQuote || pdfLoading) return;
+    setPdfLoading(true);
+    try {
+      const total = Number(pdfMenuQuote.total ?? pdfMenuQuote.subtotal ?? 0);
+      await generatePDF(pdfMenuQuote, total, 'download');
+      closePdfMenu();
+    } catch (error) {
+      notify(error?.message || 'No se pudo generar el PDF.');
+    } finally {
+      setPdfLoading(false);
+    }
+  }
+
+  async function visualizeSelectedPDF() {
+    if (!pdfMenuQuote || pdfLoading) return;
+    setPdfLoading(true);
+    try {
+      const selectedQuote = pdfMenuQuote;
+      const total = Number(selectedQuote.total ?? selectedQuote.subtotal ?? 0);
+      const url = await generatePDF(selectedQuote, total, 'preview');
+      if (!url) throw new Error('No se pudo preparar la vista previa.');
+
+      setPdfPreviewQuote(selectedQuote);
+      setPdfPreviewUrl(url);
+      setPdfMenuVisible(false);
+      setPdfMenuQuote(null);
+      setPdfPreviewVisible(true);
+      pdfPreviewScale.setValue(0.94);
+      requestAnimationFrame(() => {
+        Animated.spring(pdfPreviewScale, {
+          toValue: 1,
+          friction: 8,
+          tension: 75,
+          useNativeDriver: true
+        }).start();
+      });
+    } catch (error) {
+      notify(error?.message || 'No se pudo visualizar el PDF.');
+    } finally {
+      setPdfLoading(false);
+    }
+  }
+
+  function closePdfPreview() {
+    setPdfPreviewVisible(false);
+    setPdfPreviewQuote(null);
+    if (pdfPreviewUrl) URL.revokeObjectURL(pdfPreviewUrl);
+    setPdfPreviewUrl(null);
+  }
+
+  async function downloadPreviewPDF() {
+    if (!pdfPreviewQuote || pdfLoading) return;
+    setPdfLoading(true);
+    try {
+      const total = Number(pdfPreviewQuote.total ?? pdfPreviewQuote.subtotal ?? 0);
+      await generatePDF(pdfPreviewQuote, total, 'download');
+    } catch (error) {
+      notify(error?.message || 'No se pudo descargar el PDF.');
+    } finally {
+      setPdfLoading(false);
+    }
+  }
+
   if (loading) {
     return (
       <View style={styles.center}>
@@ -746,7 +1057,7 @@ export default function App() {
                         title="PDF"
                         kind="secondary"
                         small
-                        onPress={() => generatePDF(q, Number(q.total || 0))}
+                        onPress={() => openPdfMenu(q)}
                       />
 
                       <Button
@@ -790,42 +1101,59 @@ export default function App() {
               <Text style={styles.sectionTitle}>Datos generales</Text>
 
               <View style={styles.fieldsGrid}>
-                <Field
-                  label="N° de recibo / cotización"
-                  value={quote.numero}
-                  onChange={v => update('numero', v)}
-                />
+                {/* Primera fila: número y fecha con el mismo ancho. */}
+                <View style={styles.fieldsRow}>
+                  <Field
+                    containerStyle={styles.fieldHalf}
+                    label="N° de recibo / cotización"
+                    value={quote.numero}
+                    onChange={v => update('numero', v)}
+                  />
 
-                <Field
-                  label="Fecha de expedición"
-                  value={quote.fecha}
-                  onChange={v => update('fecha', v)}
-                  placeholder="AAAA-MM-DD"
-                />
+                  <DatePickerField
+                    containerStyle={styles.fieldHalf}
+                    label="Fecha de expedición"
+                    value={quote.fecha}
+                    onChange={v => update('fecha', v)}
+                  />
+                </View>
 
-                <Field
-                  label="Cliente"
-                  value={quote.cliente}
-                  onChange={v => update('cliente', v)}
-                />
+                {/* Cliente ocupa todo el ancho disponible. */}
+                <View style={styles.fieldsRow}>
+                  <Field
+                    containerStyle={styles.fieldFull}
+                    label="Cliente"
+                    value={quote.cliente}
+                    onChange={v => update('cliente', v)}
+                  />
+                </View>
 
-                <Field
-                  label="Teléfono"
-                  value={quote.telefono}
-                  onChange={v => update('telefono', v)}
-                />
+                {/* Teléfono y RFC quedan alineados en la misma fila. */}
+                <View style={styles.fieldsRow}>
+                  <Field
+                    containerStyle={styles.fieldHalf}
+                    label="Teléfono"
+                    value={quote.telefono}
+                    onChange={v => update('telefono', v)}
+                  />
 
-                <Field
-                  label="Domicilio"
-                  value={quote.domicilio}
-                  onChange={v => update('domicilio', v)}
-                />
+                  <Field
+                    containerStyle={styles.fieldHalf}
+                    label="RFC"
+                    value={quote.rfc}
+                    onChange={v => update('rfc', v)}
+                  />
+                </View>
 
-                <Field
-                  label="RFC"
-                  value={quote.rfc}
-                  onChange={v => update('rfc', v)}
-                />
+                {/* Domicilio ocupa una línea completa. */}
+                <View style={styles.fieldsRow}>
+                  <Field
+                    containerStyle={styles.fieldFull}
+                    label="Domicilio"
+                    value={quote.domicilio}
+                    onChange={v => update('domicilio', v)}
+                  />
+                </View>
               </View>
 
               <View style={styles.sectionHeader}>
@@ -902,9 +1230,9 @@ export default function App() {
                 />
 
                 <Button
-                  title="Descargar PDF"
+                  title="PDF"
                   kind="secondary"
-                  onPress={() => generatePDF(quote, subtotal)}
+                  onPress={() => openPdfMenu({ ...quote, total: subtotal })}
                 />
 
                 <Button
@@ -921,6 +1249,108 @@ export default function App() {
           ANSO · Arquitectura Sustentable · Proyecto y Construcción
         </Text>
       </ScrollView>
+
+      {/* Modal de opciones PDF */}
+      <Modal
+        transparent
+        visible={pdfMenuVisible}
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={closePdfMenu}
+      >
+        <Pressable style={styles.pdfOverlay} onPress={closePdfMenu}>
+          <Pressable style={styles.pdfMenuCard} onPress={event => event.stopPropagation()}>
+            <Animated.View style={{ transform: [{ scale: pdfMenuScale }] }}>
+              <View style={styles.pdfModalIcon}>
+                <Text style={styles.pdfModalIconText}>PDF</Text>
+              </View>
+              <Text style={styles.pdfModalTitle}>Documento PDF</Text>
+              <Text style={styles.pdfModalSubtitle}>
+                {pdfMenuQuote?.numero ? `Cotización ${pdfMenuQuote.numero}` : '¿Qué deseas hacer con tu documento?'}
+              </Text>
+
+              <Pressable
+                style={[styles.pdfOption, styles.pdfOptionPrimary, pdfLoading && styles.pdfOptionDisabled]}
+                onPress={downloadSelectedPDF}
+                disabled={pdfLoading}
+              >
+                <Text style={styles.pdfOptionIcon}>↓</Text>
+                <View style={styles.pdfOptionCopy}>
+                  <Text style={styles.pdfOptionTitle}>Descargar</Text>
+                  <Text style={styles.pdfOptionDescription}>Guardar el archivo PDF en tu dispositivo</Text>
+                </View>
+              </Pressable>
+
+              <Pressable
+                style={[styles.pdfOption, pdfLoading && styles.pdfOptionDisabled]}
+                onPress={visualizeSelectedPDF}
+                disabled={pdfLoading}
+              >
+                <Text style={styles.pdfOptionIcon}>⌕</Text>
+                <View style={styles.pdfOptionCopy}>
+                  <Text style={styles.pdfOptionTitle}>Visualizar</Text>
+                  <Text style={styles.pdfOptionDescription}>Abrir una vista previa sin descargarlo</Text>
+                </View>
+              </Pressable>
+
+              {pdfLoading ? (
+                <View style={styles.pdfLoadingRow}>
+                  <ActivityIndicator color={WINE} size="small" />
+                  <Text style={styles.muted}>Preparando documento…</Text>
+                </View>
+              ) : null}
+
+              <Pressable style={styles.pdfCancel} onPress={closePdfMenu} disabled={pdfLoading}>
+                <Text style={styles.pdfCancelText}>Cancelar</Text>
+              </Pressable>
+            </Animated.View>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* Visor PDF: iframe nativo del navegador en Expo Web */}
+      <Modal
+        transparent
+        visible={pdfPreviewVisible}
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={closePdfPreview}
+      >
+        <View style={styles.pdfPreviewOverlay}>
+          <Animated.View style={[styles.pdfPreviewCard, { transform: [{ scale: pdfPreviewScale }] }]}>
+            <View style={styles.pdfPreviewHeader}>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={styles.pdfPreviewTitle}>Vista previa</Text>
+                <Text style={styles.pdfPreviewSubtitle} numberOfLines={1}>
+                  {pdfPreviewQuote?.numero ? `ANSO-${pdfPreviewQuote.numero}.pdf` : 'Documento PDF'}
+                </Text>
+              </View>
+              <Pressable onPress={closePdfPreview} style={styles.pdfPreviewClose}>
+                <Text style={styles.pdfPreviewCloseText}>×</Text>
+              </Pressable>
+            </View>
+
+            <View style={styles.pdfFrameContainer}>
+              {Platform.OS === 'web' && pdfPreviewUrl ? (
+                React.createElement('iframe', {
+                  src: pdfPreviewUrl,
+                  title: 'Vista previa del PDF ANSO',
+                  style: { width: '100%', height: '100%', border: 0, backgroundColor: '#525659' }
+                })
+              ) : (
+                <View style={styles.pdfUnsupported}>
+                  <Text style={styles.pdfUnsupportedText}>La vista previa integrada está disponible en la versión web.</Text>
+                </View>
+              )}
+            </View>
+
+            <View style={styles.pdfPreviewFooter}>
+              <Button title="Cerrar" kind="secondary" onPress={closePdfPreview} />
+              <Button title={pdfLoading ? 'Preparando…' : '↓ Descargar PDF'} onPress={downloadPreviewPDF} disabled={pdfLoading} />
+            </View>
+          </Animated.View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -1100,9 +1530,27 @@ const styles = StyleSheet.create({
   },
 
   fieldsGrid: {
+    flexDirection: 'column',
+    gap: 2
+  },
+
+  fieldsRow: {
+    width: '100%',
     flexDirection: 'row',
     flexWrap: 'wrap',
+    alignItems: 'flex-start',
     gap: 12
+  },
+
+  fieldHalf: {
+    flex: 1,
+    minWidth: 220
+  },
+
+  fieldFull: {
+    flex: 1,
+    width: '100%',
+    minWidth: '100%'
   },
 
   sectionTitle: {
@@ -1338,5 +1786,304 @@ const styles = StyleSheet.create({
     maxWidth: 500,
     borderWidth: 1,
     borderColor: '#ebe8e6'
-  }
+  },
+
+
+  datePickerField: {
+    flex: 1,
+    minWidth: 160,
+    marginBottom: 12,
+    position: 'relative',
+    zIndex: 20
+  },
+
+  datePickerTrigger: {
+    minHeight: 58,
+    borderWidth: 1,
+    borderColor: '#dedad8',
+    borderRadius: 10,
+    backgroundColor: '#fff',
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10
+  },
+
+  datePickerTriggerActive: {
+    borderColor: WINE,
+    backgroundColor: '#fffdfd'
+  },
+
+  datePickerIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 9,
+    backgroundColor: '#f8eeee',
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+
+  datePickerIconText: {
+    color: WINE,
+    fontSize: 22,
+    fontWeight: '800'
+  },
+
+  datePickerValue: {
+    color: DARK,
+    fontSize: 13,
+    fontWeight: '700'
+  },
+
+  datePickerHint: {
+    color: MUTED,
+    fontSize: 10,
+    marginTop: 3
+  },
+
+  datePickerChevron: {
+    color: WINE,
+    fontSize: 21,
+    fontWeight: '700',
+    paddingHorizontal: 5
+  },
+
+
+
+  calendarHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 15
+  },
+
+  calendarMonth: {
+    color: DARK,
+    fontSize: 17,
+    fontWeight: '800'
+  },
+
+  calendarYear: {
+    color: MUTED,
+    fontSize: 11,
+    marginTop: 2
+  },
+
+  calendarArrow: {
+    width: 34,
+    height: 34,
+    borderRadius: 9,
+    backgroundColor: '#f8eeee',
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+
+  calendarArrowText: {
+    color: WINE,
+    fontSize: 25,
+    lineHeight: 29
+  },
+
+  calendarGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap'
+  },
+
+  calendarCell: {
+    width: '14.2857%',
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+
+  calendarWeekDay: {
+    color: MUTED,
+    fontSize: 11,
+    fontWeight: '800'
+  },
+
+  calendarDay: {
+    borderRadius: 10
+  },
+
+  calendarDaySelected: {
+    backgroundColor: WINE
+  },
+
+  calendarDayToday: {
+    backgroundColor: '#f8eeee',
+    borderWidth: 1,
+    borderColor: '#e8c9cc'
+  },
+
+  calendarDayText: {
+    color: DARK,
+    fontSize: 12,
+    fontWeight: '600'
+  },
+
+  calendarDayTextSelected: {
+    color: '#fff',
+    fontWeight: '800'
+  },
+
+  calendarDayTextToday: {
+    color: WINE,
+    fontWeight: '800'
+  },
+
+  calendarFooter: {
+    borderTopWidth: 1,
+    borderTopColor: '#eee8e6',
+    marginTop: 12,
+    paddingTop: 12,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center'
+  },
+
+  calendarClear: {
+    color: MUTED,
+    fontSize: 12,
+    fontWeight: '600'
+  },
+
+  calendarTodayButton: {
+    backgroundColor: WINE,
+    paddingHorizontal: 17,
+    paddingVertical: 8,
+    borderRadius: 8
+  },
+
+  calendarTodayText: {
+    color: '#fff',
+    fontSize: 12,
+    fontWeight: '700'
+  },
+
+  // Modales de generación y vista previa de PDF.
+  pdfOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(25, 20, 22, 0.48)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20
+  },
+  pdfMenuCard: {
+    width: '100%',
+    maxWidth: 420,
+    backgroundColor: '#fff',
+    borderRadius: 20,
+    padding: 24,
+    borderWidth: 1,
+    borderColor: '#eee5e3',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 14 },
+    shadowOpacity: 0.2,
+    shadowRadius: 28,
+    elevation: 18
+  },
+  pdfModalIcon: {
+    width: 54,
+    height: 54,
+    borderRadius: 16,
+    backgroundColor: '#f8eeee',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 15
+  },
+  pdfModalIconText: { color: WINE, fontWeight: '900', fontSize: 16, letterSpacing: 0.5 },
+  pdfModalTitle: { color: DARK, fontSize: 21, fontWeight: '800' },
+  pdfModalSubtitle: { color: MUTED, fontSize: 12, marginTop: 5, marginBottom: 20 },
+  pdfOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#e9e4e2',
+    backgroundColor: '#fff',
+    marginBottom: 10,
+    gap: 13
+  },
+  pdfOptionPrimary: { borderColor: '#ead5d6', backgroundColor: '#fffafa' },
+  pdfOptionDisabled: { opacity: 0.5 },
+  pdfOptionIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 10,
+    backgroundColor: '#f7eeee',
+    color: WINE,
+    textAlign: 'center',
+    textAlignVertical: 'center',
+    lineHeight: 38,
+    fontSize: 23,
+    fontWeight: '800'
+  },
+  pdfOptionCopy: { flex: 1 },
+  pdfOptionTitle: { color: DARK, fontSize: 14, fontWeight: '800' },
+  pdfOptionDescription: { color: MUTED, fontSize: 11, marginTop: 3 },
+  pdfLoadingRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9, paddingVertical: 8 },
+  pdfCancel: { alignItems: 'center', paddingVertical: 11, marginTop: 2 },
+  pdfCancelText: { color: MUTED, fontSize: 13, fontWeight: '700' },
+  pdfPreviewOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(20, 18, 19, 0.72)',
+    padding: 18,
+    justifyContent: 'center',
+    alignItems: 'center'
+  },
+  pdfPreviewCard: {
+    width: '100%',
+    height: '100%',
+    maxWidth: 1180,
+    maxHeight: 900,
+    backgroundColor: '#fff',
+    borderRadius: 16,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: '#dedad8'
+  },
+  pdfPreviewHeader: {
+    minHeight: 66,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderBottomWidth: 1,
+    borderBottomColor: '#eee9e7',
+    gap: 12
+  },
+  pdfPreviewTitle: { color: DARK, fontSize: 15, fontWeight: '800' },
+  pdfPreviewSubtitle: { color: MUTED, fontSize: 11, marginTop: 3 },
+  pdfPreviewClose: { width: 36, height: 36, borderRadius: 10, backgroundColor: '#f5f2f1', alignItems: 'center', justifyContent: 'center' },
+  pdfPreviewCloseText: { color: DARK, fontSize: 25, lineHeight: 28 },
+  pdfFrameContainer: { flex: 1, minHeight: 0, backgroundColor: '#525659' },
+  pdfUnsupported: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
+  pdfUnsupportedText: { color: '#fff', textAlign: 'center', fontSize: 13 },
+  pdfPreviewFooter: { padding: 12, flexDirection: 'row', justifyContent: 'flex-end', gap: 9, borderTopWidth: 1, borderTopColor: '#eee9e7' },
+
+  calendarOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(25, 20, 22, 0.28)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20
+  },
+
+  calendarModal: {
+    width: 310,
+    maxWidth: '100%',
+    backgroundColor: '#fff',
+    borderRadius: 18,
+    padding: 18,
+    borderWidth: 1,
+    borderColor: '#e9dddd',
+    elevation: 20,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.18,
+    shadowRadius: 24
+  },
 });
